@@ -195,7 +195,10 @@ jobs:
   # ── Job 4: Build Linux binary ────────────────────────────────
   build-linux:
     name: Build Linux Binary
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: the binary needs the glibc of the machine
+    # that built it, so a newer runner would stop it starting on older
+    # distributions (and setup-python has no 3.12.10 for Ubuntu 26.04).
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [lint, tests]
 
