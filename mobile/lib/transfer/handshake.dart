@@ -11,7 +11,7 @@ import '../protocol/crypto_session.dart';
 import '../protocol/secrets.dart';
 import 'connection.dart';
 
-const appVersion = '1.0.0';
+const appVersion = '1.0.1';
 
 typedef Emit = void Function(String key, [Map<String, Object?> args]);
 

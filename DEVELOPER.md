@@ -2,7 +2,7 @@
 
 > Comprehensive technical documentation for developers, auditors, and contributors.
 >
-> **Version:** 4.0.0 · **Protocol:** v2 · **Architecture:** E2E encrypted, relay-based · **Author:** Artem Marchenko
+> **Version:** 4.0.1 · **Protocol:** v2 · **Architecture:** E2E encrypted, relay-based · **Author:** Artem Marchenko
 
 ---
 
@@ -730,7 +730,7 @@ git push origin v4.0.0
 | `RECONNECT_BASE_DELAY` | `5` | Base delay (seconds, exponential backoff) |
 | `RECONNECT_MAX_DELAY` | `60` | Max delay cap (seconds) |
 | `APP_NAME` | `"SecureShare"` | Application name |
-| `APP_VERSION` | `"4.0.0"` | Application version |
+| `APP_VERSION` | `"4.0.1"` | Application version |
 | `HOMEPAGE_URL` | `"https://secureshare-relay.duckdns.org"` | Landing page URL |
 | `DONATE_URL` | `"https://ko-fi.com/secureshare"` | Donation page URL |
 | `GITHUB_URL` | `"https://github.com/artmarchenko/SecureShare"` | GitHub repository URL |
@@ -755,7 +755,7 @@ git push origin v4.0.0
 | `RELAY_LOG_FORMAT` | `text` | Log format: `text` or `json` |
 | `RELAY_DATA_DIR` | `/data` | Directory for analytics JSONL persistence |
 | `RELAY_ADMIN_KEY` | *(none)* | Secret key for admin API access |
-| `RELAY_LATEST_VERSION` | `"4.0.0"` | Reported as latest client version via `/api/version` (landing page only; the app asks GitHub) |
+| `RELAY_LATEST_VERSION` | `"4.0.1"` | Reported as latest client version via `/api/version` (landing page only; the app asks GitHub) |
 | `TELEGRAM_BOT_TOKEN` | *(none)* | Telegram bot token for critical alerts |
 | `TELEGRAM_CHAT_ID` | *(none)* | Telegram chat ID for critical alerts |
 
@@ -1085,4 +1085,4 @@ take over with Play App Signing.
 
 ---
 
-*Last updated: October 2026 · v4.0.0 · protocol v2*
+*Last updated: December 2026 · v4.0.1 · protocol v2*
