@@ -39,6 +39,14 @@ Future<void> startRelay() async {
 
 /// TCP proxy in front of the relay that can cut all connections (network outage).
 class FlakyProxy {
+  /// Cut all connections, once, instead of passing the client more than this
+  /// many bytes from the relay. Unlike a cut at the client's progress, the
+  /// client then cannot hold more, however much is buffered on the way.
+  FlakyProxy({this.dropAfterBytesToClient});
+
+  final int? dropAfterBytesToClient;
+  bool dropped = false;
+  int _toClient = 0;
   late ServerSocket _server;
   final _sockets = <Socket>[];
   late Uri _target;
@@ -50,7 +58,16 @@ class FlakyProxy {
       final upstream = await Socket.connect(_target.host, _target.port);
       _sockets..add(client)..add(upstream);
       client.listen(upstream.add, onDone: upstream.destroy, onError: (_) => upstream.destroy());
-      upstream.listen(client.add, onDone: client.destroy, onError: (_) => client.destroy());
+      upstream.listen((data) {
+        final limit = dropAfterBytesToClient;
+        if (limit != null && !dropped && _toClient + data.length > limit) {
+          dropped = true;
+          dropAll();
+          return;
+        }
+        _toClient += data.length;
+        client.add(data);
+      }, onDone: client.destroy, onError: (_) => client.destroy());
     });
     return 'ws://127.0.0.1:${_server.port}';
   }
@@ -239,31 +256,33 @@ void main() {
   // close the PC's connection too, or the PC waits forever (seen in
   // production 2026-11-25) and the phone's reconnect never completes.
   test('only the phone drops (phone receives): both sides reconnect', () async {
-    final proxy = FlakyProxy();
+    // The cut comes after the proxy passed the phone 30% of the file, not
+    // when the phone has processed 30%: the PC encrypts much faster than the
+    // phone decrypts, so by then the rest of the file was already buffered on
+    // the way (12 MB on Linux, more on CI runners) and the phone finished
+    // without a reconnect while the PC, its final ack lost, retried for minutes.
+    const size = 12 * 1024 * 1024;
+    final src = await randomFile(tmp, 'big.bin', size);
+    final proxy = FlakyProxy(dropAfterBytesToClient: size * 3 ~/ 10);
     final url = await proxy.start(relayUrl);
-    final src = await randomFile(tmp, 'big.bin', 12 * 1024 * 1024);
     final inbox = await Directory(p.join(tmp.path, 'in')).create();
     final code = newCode();
     final keys = <String>[];
-    var dropped = false;
-    final py = pythonCli(['--yes', 'send', src.path, '--code', code]); // direct, not via proxy
+    final cli = await startPythonCli(['--yes', 'send', src.path, '--code', code]); // direct, not via proxy
+    final py = finishCli(cli);
     final receiver = TransferReceiver(code, ReceiveFolder(inbox), fastOptions(url),
-        onVerify: (_) async => true,
-        onStatus: (k, _) => keys.add(k),
-        onProgress: (done, total, _) {
-          if (!dropped && done > total * 0.3) {
-            dropped = true;
-            proxy.dropAll();
-          }
-        });
+        onVerify: (_) async => true, onStatus: (k, _) => keys.add(k));
     final saved = await receiver.receive().timeout(const Duration(minutes: 2));
+    final reconnected = keys.contains('relay_auto_verify_ok');
+    if (!reconnected) cli.kill(); // the PC would wait for a phone that is gone: fail now, not at the test timeout
     final (exit, lines) = await py;
     await proxy.close();
-    expect(dropped, isTrue);
+    expect(proxy.dropped, isTrue);
+    expect(reconnected, isTrue, reason: 'the phone did not reconnect after the drop');
+    expect(keys, contains('relay_resume_found'), reason: 'the second session must resume, not start over');
     expect(exit, 0, reason: lines.join('\n'));
     expect(saved, isNotNull);
     expect(await sameContent(src, saved!), isTrue);
-    expect(keys, contains('relay_auto_verify_ok'));
   });
 
   test('only the phone drops (phone sends): both sides reconnect', () async {
