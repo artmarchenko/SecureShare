@@ -18,7 +18,8 @@ Security model:
   7. Updater script uses only hardcoded paths (no injection)
   8. Secure temp directory (user-only permissions)
   9. Atomic replacement with .bak rollback
-  10. Downgrade prevention (strict version comparison)
+  10. Downgrade prevention: the release tag must match the one in the
+      signed SHA256SUMS.txt header and be newer than the running version
 
 Features:
   - Background startup check (silent, non-blocking)
@@ -37,6 +38,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -395,6 +397,16 @@ def _parse_checksums(text: str) -> dict[str, str]:
     return result
 
 
+_SIGNED_TAG_RE = re.compile(r"^#\s*SecureShare\s+(v?\d+(?:\.\d+)*)", re.MULTILINE)
+
+
+def _signed_release_tag(sums_text: str) -> Optional[str]:
+    """Release tag from the header the release workflow writes into
+    SHA256SUMS.txt ("# SecureShare v4.1.0 — SHA-256 Checksums"); None if absent."""
+    match = _SIGNED_TAG_RE.search(sums_text)
+    return match.group(1) if match else None
+
+
 def _fetch_checksums(url: str) -> dict[str, str]:
     """Download SHA256SUMS.txt and parse it (unauthenticated — see signature)."""
     data = _fetch_bytes(url)
@@ -643,7 +655,18 @@ def _download_into(
         if not verify_checksums_signature(sums, signature.decode("ascii", errors="replace")):
             return None, ("The release signature is invalid — the update may have been "
                           "tampered with and was not installed.")
-        checksums = _parse_checksums(sums.decode("utf-8", errors="replace"))
+        sums_text = sums.decode("utf-8", errors="replace")
+        # The tag GitHub reports is not signed; the one in the signed header is.
+        # Without this check an old signed release re-published under a new
+        # tag would install (a downgrade to a build with known bugs).
+        signed_tag = _signed_release_tag(sums_text)
+        if signed_tag is None or _parse_version(signed_tag) != _parse_version(release.tag):
+            return None, (f"The signed checksums belong to release {signed_tag or 'unknown'}, "
+                          f"not {release.tag} — the update was not installed.")
+        if not is_newer(signed_tag, APP_VERSION):
+            return None, (f"The signed release {signed_tag} is not newer than {APP_VERSION} "
+                          "— the update was not installed.")
+        checksums = _parse_checksums(sums_text)
         expected_sha256 = checksums.get(archive_filename) if archive_filename else None
         if not expected_sha256:
             return None, f"{archive_filename or 'The archive'} is not listed in the signed checksums."

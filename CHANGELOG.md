@@ -4,6 +4,7 @@
 
 ### Security
 - **Desktop and Android:** a sender could make the receiving app allocate gigabytes of memory and write gigabytes to disk with one small specially compressed chunk (a "decompression bomb"). A chunk must now decompress to exactly its expected size and is rejected otherwise. The desktop app also ignores chunks numbered beyond the end of the file, which it used to write far past the file's end.
+- **Desktop auto-update:** an attacker with access to the GitHub repository could republish an older signed release under a new version number, and the app would install it (a downgrade). The app now checks the version written in the signed checksums file and installs only a newer one.
 
 ## Relay server — 2026-11-25
 

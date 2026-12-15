@@ -236,12 +236,14 @@ def trusted_test_key(monkeypatch):
     monkeypatch.setattr(updater, "TRUSTED_RELEASE_KEYS", (_pub(RELEASE_KEY),))
 
 
-def _sums(arc: bytes, name: str = "SecureShare-v9.9.9.zip") -> bytes:
-    return f"{hashlib.sha256(arc).hexdigest()}  {name}\n".encode()
+def _sums(arc: bytes, name: str = "SecureShare-v9.9.9.zip", tag: str | None = "v9.9.9") -> bytes:
+    """SHA256SUMS.txt as release.yml writes it (header with the tag, then sha256sum lines)."""
+    header = f"# SecureShare {tag} — SHA-256 Checksums\n# Generated: 2026-12-15T00:00:00Z\n" if tag else ""
+    return (header + f"{hashlib.sha256(arc).hexdigest()}  {name}\n").encode()
 
 
 def _release(cdn, archive: bytes, name: str, sums: bytes | None, size: int | None = None,
-             signature: bytes | None | str = "sign") -> ReleaseInfo:
+             signature: bytes | None | str = "sign", tag: str = "v9.9.9") -> ReleaseInfo:
     """Publish `archive` (+ SHA256SUMS.txt and, by default, a valid signature)."""
     cdn.files[f"/{name}"] = archive
     checksums_url = signature_url = ""
@@ -254,7 +256,7 @@ def _release(cdn, archive: bytes, name: str, sums: bytes | None, size: int | Non
             cdn.files["/SHA256SUMS.txt.sig"] = signature
             signature_url = cdn.url("/SHA256SUMS.txt.sig")
     return ReleaseInfo(
-        tag="v9.9.9", version="9.9.9", name="v9", body="", html_url="", published="",
+        tag=tag, version=tag.lstrip("v"), name=tag, body="", html_url="", published="",
         win_download=cdn.url(f"/{name}"), win_size=len(archive) if size is None else size,
         checksums_url=checksums_url, signature_url=signature_url,
     )
@@ -274,7 +276,7 @@ def test_download_ok(cdn, windows):
 
 def test_download_sha_mismatch_is_rejected(cdn, windows):
     arc = make_zip({"SecureShare.exe": fake_pe()})
-    sums = f"{'0' * 64}  SecureShare-v9.9.9.zip\n".encode()
+    sums = f"# SecureShare v9.9.9 — SHA-256 Checksums\n{'0' * 64}  SecureShare-v9.9.9.zip\n".encode()
     binary, err = download_and_verify(_release(cdn, arc, "SecureShare-v9.9.9.zip", sums))
     assert binary is None and "SHA-256 mismatch" in err
 
@@ -301,7 +303,8 @@ def test_download_without_checksums_is_rejected(cdn, windows):
 
 def test_download_not_listed_in_checksums_is_rejected(cdn, windows):
     arc = make_zip({"SecureShare.exe": fake_pe()})
-    binary, err = download_and_verify(_release(cdn, arc, "SecureShare-v9.9.9.zip", b"abcd  SomethingElse.zip\n"))
+    binary, err = download_and_verify(_release(cdn, arc, "SecureShare-v9.9.9.zip",
+                                               b"# SecureShare v9.9.9\nabcd  SomethingElse.zip\n"))
     assert binary is None and "not listed" in err
 
 
@@ -328,6 +331,39 @@ def test_tampered_checksums_are_rejected(cdn, windows):
     binary, err = download_and_verify(_release(cdn, evil, "SecureShare-v9.9.9.zip", _sums(evil),
                                                signature=signature))
     assert binary is None and "signature is invalid" in err
+
+
+def test_old_signed_release_republished_under_a_new_tag_is_rejected(cdn, windows):
+    # someone with access to the GitHub account publishes "v9.9.9" carrying an
+    # older release's genuinely signed checksums and archive (a downgrade)
+    old = make_zip({"SecureShare.exe": fake_pe()})
+    sums = _sums(old, name="SecureShare-v4.0.0.zip", tag="v4.0.0")
+    binary, err = download_and_verify(_release(cdn, old, "SecureShare-v4.0.0.zip", sums, tag="v9.9.9"))
+    assert binary is None and "belong to release v4.0.0, not v9.9.9" in err
+
+
+def test_signed_checksums_without_a_release_tag_are_rejected(cdn, windows):
+    arc = make_zip({"SecureShare.exe": fake_pe()})
+    binary, err = download_and_verify(_release(cdn, arc, "SecureShare-v9.9.9.zip", _sums(arc, tag=None)))
+    assert binary is None and "belong to release unknown" in err
+
+
+def test_signed_release_that_is_not_newer_is_rejected(cdn, windows):
+    arc = make_zip({"SecureShare.exe": fake_pe()})
+    sums = _sums(arc, name="SecureShare-v1.0.0.zip", tag="v1.0.0")
+    binary, err = download_and_verify(_release(cdn, arc, "SecureShare-v1.0.0.zip", sums, tag="v1.0.0"))
+    assert binary is None and "is not newer" in err
+
+
+@pytest.mark.parametrize("text,tag", [
+    ("# SecureShare v4.1.0 — SHA-256 Checksums\nabc  x.zip\n", "v4.1.0"),
+    ("# SecureShare 4.1.0 — SHA-256 Checksums\n", "4.1.0"),
+    ("abc  x.zip\n# SecureShare v4.1.0\n", "v4.1.0"),
+    ("abc  SecureShare-v4.1.0.zip\n", None),           # a file name is not the header
+    ("# Something v4.1.0\n", None),
+])
+def test_signed_release_tag_parsing(text, tag):
+    assert updater._signed_release_tag(text) == tag
 
 
 def test_garbage_signature_is_rejected(cdn, windows):
@@ -408,8 +444,7 @@ def test_failed_download_leaves_no_temp_dir(cdn, windows):
 def test_successful_download_is_cleaned_after_install(cdn, windows):
     before = _update_dirs()
     arc = make_zip({"SecureShare.exe": fake_pe()})
-    sums = f"{hashlib.sha256(arc).hexdigest()}  SecureShare-v9.9.9.zip\n".encode()
-    binary, _ = download_and_verify(_release(cdn, arc, "SecureShare-v9.9.9.zip", sums))
+    binary, _ = download_and_verify(_release(cdn, arc, "SecureShare-v9.9.9.zip", _sums(arc)))
     assert binary.exists() and _update_dirs() != before
     updater._cleanup_download(binary)
     assert _update_dirs() == before
