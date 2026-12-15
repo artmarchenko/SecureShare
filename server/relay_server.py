@@ -9,6 +9,10 @@ Security:
   - Per-session data volume limit (default 5 GB)
   - Room timeout (auto-cleanup stale sessions)
   - Max 2 clients per room
+  - Bounded memory per connection: no permessage-deflate (payload is
+    ciphertext; compression only let a few KB on the wire fill MBs of RAM),
+    1 MiB frames (chunks are 512 KB), 2 frames read ahead, and at most
+    64 KB held for a client still waiting for its peer
   - Zero logging of session codes or payload
   - RAM only — no disk state for relay
   - Graceful shutdown (SIGTERM/SIGINT)
@@ -71,7 +75,14 @@ GITHUB_RELEASE_URL = os.getenv(
 )
 
 # Security limits
-MAX_CONNECTIONS_PER_IP = int(os.getenv("RELAY_MAX_CONN_PER_IP", "50"))
+MAX_CONNECTIONS_PER_IP = int(os.getenv("RELAY_MAX_CONN_PER_IP", "20"))
+# Largest frame: a 512 KB chunk plus framing and AEAD overhead, with margin.
+MAX_FRAME_SIZE = int(os.getenv("RELAY_MAX_FRAME", str(1024 * 1024)))
+# Frames websockets reads ahead of the relay loop (memory: MAX_QUEUE * MAX_FRAME_SIZE).
+MAX_QUEUE = int(os.getenv("RELAY_MAX_QUEUE", "2"))
+# What a client may send before its peer arrives: the first handshake message
+# (a few hundred bytes) is held and forwarded on pairing; more closes it.
+PRE_PAIR_BUDGET = int(os.getenv("RELAY_PRE_PAIR_BYTES", str(64 * 1024)))
 RATE_LIMIT_WINDOW = 60              # seconds
 RATE_LIMIT_MAX = int(os.getenv("RELAY_RATE_LIMIT", "200"))  # connects per IP per window
 ROOM_TIMEOUT = int(os.getenv("RELAY_ROOM_TIMEOUT", "1800"))  # 30 min
@@ -127,6 +138,10 @@ def _ip_tag(ip: str) -> str:
     if _LOG_SALT["day"] != today:
         _LOG_SALT.update(day=today, salt=os.urandom(16))
     return "c-" + hashlib.sha256(_LOG_SALT["salt"] + ip.encode()).hexdigest()[:8]
+
+
+def _msg_len(message) -> int:
+    return len(message) if isinstance(message, (bytes, bytearray, memoryview)) else len(message.encode())
 
 
 # ── Rate limiter ─────────────────────────────────────────────────────
@@ -659,7 +674,9 @@ class RelayServer:
             self._handler,
             LISTEN_HOST,
             LISTEN_PORT,
-            max_size=2 * 1024 * 1024,        # 2 MB max frame
+            max_size=MAX_FRAME_SIZE,
+            max_queue=MAX_QUEUE,
+            compression=None,
             ping_interval=30,
             ping_timeout=120,
             close_timeout=10,
@@ -777,17 +794,22 @@ class RelayServer:
                 self._room_events[room_id].set()
 
             # ── Step 3: wait for peer ────────────────────────────────
+            held: list = []
             if len(room) < 2:
                 event = self._room_events.get(room_id)
                 if event is None:
                     return
-                try:
-                    await asyncio.wait_for(event.wait(), timeout=PEER_WAIT_TIMEOUT)
-                except asyncio.TimeoutError:
+                outcome, held = await self._wait_for_peer(ws, event)
+                if outcome == "timeout":
                     log.info("Peer wait timeout for room [%.8s…]", room_id)
                     self._analytics.record_session_timeout()
                     return
-                if self._is_closed(ws):
+                if outcome == "flood":
+                    log.warning("Room [%.8s…]: %s sent too much before pairing, closing",
+                                room_id, _ip_tag(ip))
+                    await ws.close(4009, "too much data before pairing")
+                    return
+                if outcome != "paired" or self._is_closed(ws):
                     return
 
             peer = next((w for w in room if w is not ws), None)
@@ -802,10 +824,12 @@ class RelayServer:
             # ── Step 4: relay with backpressure ──────────────────────
             msg_count = 0
             try:
+                for message in held:            # sent while we waited for the peer
+                    bytes_relayed += _msg_len(message)
+                    await peer.send(message)
                 async for message in ws:
                     msg_count += 1
-                    msg_len = len(message) if isinstance(message, (bytes, bytearray)) else len(message.encode())
-                    bytes_relayed += msg_len
+                    bytes_relayed += _msg_len(message)
                     if bytes_relayed > MAX_SESSION_BYTES:
                         log.warning("Session data limit exceeded for room [%.8s…]: %d bytes", room_id, bytes_relayed)
                         self._analytics.record_data_limit_exceeded()
@@ -857,6 +881,50 @@ class RelayServer:
                     await peer.close(4004, "peer disconnected")
                 except Exception:
                     pass
+
+    @staticmethod
+    async def _wait_for_peer(ws, event: asyncio.Event) -> tuple[str, list]:
+        """Wait until the room is paired, reading what this client sends meanwhile.
+
+        Returns (outcome, held): outcome is "paired", "timeout", "closed" or
+        "flood"; held are the messages that arrived while waiting, to be
+        forwarded once paired (the sender's first handshake message is sent
+        before the receiver joins). Reading them here, instead of leaving them
+        in websockets' queue, is what bounds an unpaired connection's memory:
+        past PRE_PAIR_BUDGET bytes the wait ends as "flood".
+        """
+        held: list = []
+        held_bytes = 0
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + PEER_WAIT_TIMEOUT
+        paired = asyncio.ensure_future(event.wait())
+        reader = None
+        try:
+            while not event.is_set():
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    return "timeout", held
+                if reader is None:
+                    reader = asyncio.ensure_future(ws.recv())
+                await asyncio.wait({paired, reader}, timeout=remaining,
+                                   return_when=asyncio.FIRST_COMPLETED)
+                if reader.done():
+                    if reader.exception() is not None:
+                        return "closed", held
+                    message = reader.result()
+                    reader = None
+                    held_bytes += _msg_len(message)
+                    if held_bytes > PRE_PAIR_BUDGET:
+                        return "flood", held
+                    held.append(message)
+            return "paired", held
+        finally:
+            paired.cancel()
+            if reader is not None and not reader.done():
+                # Cancelling recv() loses nothing in websockets >= 14: a message
+                # it was about to return stays queued for the relay loop.
+                reader.cancel()
+                await asyncio.wait({reader})
 
     @staticmethod
     def _is_closed(ws) -> bool:

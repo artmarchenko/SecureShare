@@ -465,7 +465,8 @@ Client connects (WSS)
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `RELAY_RATE_LIMIT` | 200 | Max new connections per IP per 60s window |
-| `RELAY_MAX_CONN_PER_IP` | 50 | Max concurrent connections per IP |
+| `RELAY_MAX_CONN_PER_IP` | 20 | Max concurrent connections per IP |
+| `RELAY_PRE_PAIR_BYTES` | 65536 | Max bytes a client may send before its peer arrives (held, then forwarded); more closes it with 4009 |
 
 Uses a sliding-window algorithm with periodic cleanup of stale IPs.
 
@@ -741,7 +742,10 @@ git push origin v4.0.0
 | `RELAY_HOST` | `0.0.0.0` | Listen address |
 | `RELAY_PORT` | `8765` | WebSocket port |
 | `RELAY_HEALTH_PORT` | `8766` | Health check HTTP port |
-| `RELAY_MAX_CONN_PER_IP` | `50` | Max concurrent connections per IP |
+| `RELAY_MAX_CONN_PER_IP` | `20` | Max concurrent connections per IP |
+| `RELAY_MAX_FRAME` | `1048576` | Max WebSocket frame (chunks are 512 KB) |
+| `RELAY_MAX_QUEUE` | `2` | Frames read ahead per connection |
+| `RELAY_PRE_PAIR_BYTES` | `65536` | Max bytes held for a client waiting for its peer |
 | `RELAY_RATE_LIMIT` | `200` | Max new connections per IP per minute |
 | `RELAY_ROOM_TIMEOUT` | `1800` | Room auto-cleanup (seconds) |
 | `RELAY_MAX_SESSION_BYTES` | `5368709120` | Per-session data limit (5 GB) |

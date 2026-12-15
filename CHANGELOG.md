@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Security
+- **Relay:** a single client could make the relay run out of memory. While waiting for its peer, a connection's data stayed unread in memory: up to ~32 MB per connection, and with WebSocket compression a few kilobytes on the wire were enough to fill it. About ten connections from one address exceeded the server's 256 MB limit, which stopped every transfer in progress. The relay now reads and holds at most 64 KB until the peer arrives (more closes the connection), turns WebSocket compression off (the data is encrypted, so it never compressed anyway), accepts frames up to 1 MB (chunks are 512 KB), and allows 20 connections per address instead of 50. Works with all 4.x and Android clients; no app update needed.
 - **Desktop and Android:** a sender could make the receiving app allocate gigabytes of memory and write gigabytes to disk with one small specially compressed chunk (a "decompression bomb"). A chunk must now decompress to exactly its expected size and is rejected otherwise. The desktop app also ignores chunks numbered beyond the end of the file, which it used to write far past the file's end.
 - **Desktop auto-update:** an attacker with access to the GitHub repository could republish an older signed release under a new version number, and the app would install it (a downgrade). The app now checks the version written in the signed checksums file and installs only a newer one.
 
