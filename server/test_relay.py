@@ -491,9 +491,14 @@ class RelayTester:
                 data = ws.recv()
                 if data == b"before crash":
                     got_data[0] = True
-                # Step 2: MUST detect that peer disconnected
+                # Step 2: MUST detect that peer disconnected. The relay closes
+                # our connection too (4004 "peer disconnected"): recv() returns
+                # '' for that close frame, or raises if the socket is gone.
+                # A timeout means the relay never closed it.
                 try:
-                    ws.recv()  # should error or return empty
+                    got_disconnect[0] = not ws.recv()
+                except websocket.WebSocketTimeoutException:
+                    pass
                 except Exception:
                     got_disconnect[0] = True
                 try:
