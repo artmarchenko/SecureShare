@@ -2,6 +2,7 @@ import json
 import os
 import socket
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,30 @@ from app.ws_relay import (
     os.urandom(4096),
 ], ids=["empty", "1byte", "64same", "65same", "512k-zeros", "4k-random"])
 def test_compress_roundtrip(data):
-    assert _decompress(_compress(data)) == data
+    assert _decompress(_compress(data), len(data)) == data
+
+
+def test_decompression_bomb_is_refused():
+    """A few kilobytes that inflate to 64 MB: zlib stops right after the limit."""
+    bomb = bytes([0x01]) + zlib.compress(bytes(64 * 1024 * 1024), 9)
+    assert len(bomb) < 100 * 1024
+    with pytest.raises(ValueError):
+        _decompress(bomb, 512 * 1024)
+
+
+@pytest.mark.parametrize("framed", [
+    _compress(b"\x00" * 1001),                  # compressed, one byte too long
+    bytes([0x00]) + b"x" * 1001,                # raw, one byte too long
+], ids=["compressed", "raw"])
+def test_chunk_longer_than_limit_is_refused(framed):
+    with pytest.raises(ValueError):
+        _decompress(framed, 1000)
+
+
+def test_truncated_compressed_chunk_is_refused():
+    framed = _compress(b"\x00" * 10_000)
+    with pytest.raises(ValueError):
+        _decompress(framed[:-4], 10_000)
 
 
 def test_compressible_data_uses_compressed_flag():

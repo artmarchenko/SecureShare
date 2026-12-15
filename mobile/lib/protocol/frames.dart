@@ -3,7 +3,7 @@
 library;
 
 import 'dart:convert';
-import 'dart:io' show ZLibDecoder, ZLibEncoder;
+import 'dart:io' show RawZLibFilter, ZLibEncoder;
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
@@ -20,10 +20,34 @@ Uint8List compressChunk(List<int> data) {
   return Uint8List.fromList([rawFlag, ...data]);
 }
 
-List<int> decompressChunk(List<int> framed) {
+/// Undoes [compressChunk], refusing anything longer than [maxLength] bytes.
+///
+/// [maxLength] is the length the chunk must have, so a peer cannot send a few
+/// compressed kilobytes that inflate to gigabytes (a decompression bomb):
+/// inflating stops as soon as the output passes the limit, at most one
+/// filter buffer later.
+List<int> decompressChunk(List<int> framed, int maxLength) {
   if (framed.isEmpty) throw const FormatException('empty chunk payload');
-  final body = framed.sublist(1);
-  return framed[0] == compressedFlag ? ZLibDecoder().convert(body) : body;
+  if (framed[0] != compressedFlag) {
+    if (framed.length - 1 > maxLength) throw const FormatException('chunk longer than expected');
+    return framed.sublist(1);
+  }
+  final input = framed is Uint8List ? framed : Uint8List.fromList(framed);
+  final filter = RawZLibFilter.inflateFilter();
+  final out = BytesBuilder(copy: false);
+  void drain({required bool end}) {
+    for (var piece = filter.processed(flush: end, end: end);
+        piece != null;
+        piece = filter.processed(flush: end, end: end)) {
+      out.add(piece);
+      if (out.length > maxLength) throw const FormatException('chunk inflates beyond its size');
+    }
+  }
+
+  filter.process(input, 1, input.length);
+  drain(end: false);
+  drain(end: true);
+  return out.takeBytes();
 }
 
 /// sha256("name|size|sha256")[:32] hex — identifies a file across sessions (resume).

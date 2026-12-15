@@ -92,7 +92,7 @@ def test_frames_encrypt_and_decrypt_exactly():
             payload = B(frame["payload"])
             assert author.encrypt(payload, b"D" + seq) == wire[5:], frame["note"]
             assert reader.decrypt(wire[5:], b"D" + seq) == payload
-            assert _decompress(payload) == B(frame["chunk"])
+            assert _decompress(payload, len(B(frame["chunk"]))) == B(frame["chunk"])
 
 
 def test_compression_flags():

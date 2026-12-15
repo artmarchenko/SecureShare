@@ -181,13 +181,17 @@ class TransferReceiver extends RelayPeer {
     if (raw.length < 5) return;
     final seq = ByteData.sublistView(raw, 1, 5).getUint32(0);
     if (!rx.received.contains(seq) && seq < rx.totalChunks) {
+      // every chunk is chunkSz long except the last; anything else is refused
+      final expected = seq == rx.totalChunks - 1 ? rx.size - seq * rx.chunkSz : rx.chunkSz;
       List<int> chunk;
       try {
         // the chunk number is authenticated: a moved/relabelled frame fails here
-        chunk = decompressChunk(await crypto!.decrypt(raw.sublist(5), [...utf8.encode('D'), ...raw.sublist(1, 5)]));
+        chunk = decompressChunk(
+            await crypto!.decrypt(raw.sublist(5), [...utf8.encode('D'), ...raw.sublist(1, 5)]), expected);
       } catch (_) {
         return;
       }
+      if (chunk.length != expected) return;
       await rx.part!.setPosition(seq * rx.chunkSz);
       await rx.part!.writeFrom(chunk);
       rx.received.add(seq);

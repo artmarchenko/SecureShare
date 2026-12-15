@@ -133,6 +133,42 @@ def test_hash_mismatch_deletes_partial_file(relay, inbox):
     assert list(inbox.iterdir()) == []
 
 
+def test_decompression_bomb_chunk_is_rejected(relay, inbox):
+    """~250 KB on the wire that inflates to 64 MB: refused, then re-requested."""
+    data = b"real content"
+    sha = hashlib.sha256(data).hexdigest()
+    s = Session(relay, inbox)
+    s.peer.send_ctl(meta(size=len(data), sha=sha))
+    s.peer.recv_ctl()
+    s.peer.send_chunk(0, bytes(64 * 1024 * 1024))
+    s.peer.send_ctl({"type": "relay_done", "sha256": sha, "total_chunks": 1})
+    assert s.peer.recv_ctl() == {"type": "relay_retransmit", "missing": [0]}
+    assert (inbox / "file.bin.part").stat().st_size == len(data)
+    s.peer.send_chunk(0, data)
+    s.peer.send_ctl({"type": "relay_done", "sha256": sha, "total_chunks": 1})
+    assert s.peer.recv_ctl() == {"type": "relay_done_ack", "verified": True}
+    assert s.finish().read_bytes() == data
+
+
+@pytest.mark.parametrize("seq,payload", [
+    (1000, b"0123456789"),            # past the end: would be written at 1000 * chunk size
+    (2 ** 32 - 1, b"0123456789"),     # the largest number the frame can carry
+    (0, b"0123456789" * 2),           # right place, wrong length
+], ids=["past-end", "max-seq", "too-long"])
+def test_chunks_that_do_not_fit_the_file_are_ignored(relay, inbox, seq, payload):
+    data = b"0123456789"
+    sha = hashlib.sha256(data).hexdigest()
+    s = Session(relay, inbox)
+    s.peer.send_ctl(meta(size=len(data), sha=sha))
+    s.peer.recv_ctl()
+    s.peer.send_chunk(seq, payload)
+    s.peer.send_chunk(0, data)
+    s.peer.send_ctl({"type": "relay_done", "sha256": sha, "total_chunks": 1})
+    assert s.peer.recv_ctl() == {"type": "relay_done_ack", "verified": True}
+    saved = s.finish()
+    assert saved.read_bytes() == data      # the file never grew past its size
+
+
 def test_garbage_frames_are_ignored(relay, inbox):
     data = b"ok"
     sha = hashlib.sha256(data).hexdigest()

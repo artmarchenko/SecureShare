@@ -97,11 +97,11 @@ void main() {
             reason: f['note'] as String);
         final payload = await reader.decrypt(wire.sublist(5), aad);
         expect(hex(payload), f['payload']);
-        expect(hex(decompressChunk(payload)), f['chunk']);
+        expect(hex(decompressChunk(payload, unhex(f['chunk'] as String).length)), f['chunk']);
         // our own compressor makes a payload with the same flag that round-trips
         final mine = compressChunk(unhex(f['chunk'] as String));
         expect(mine[0], payload[0]);
-        expect(hex(decompressChunk(mine)), f['chunk']);
+        expect(hex(decompressChunk(mine, unhex(f['chunk'] as String).length)), f['chunk']);
       }
     }
   });
@@ -124,7 +124,8 @@ void main() {
 
   test('zlib example decompresses', () {
     final z = v['zlib_example'] as Map<String, dynamic>;
-    expect(hex(decompressChunk([compressedFlag, ...unhex(z['compressed'] as String)])), z['input']);
+    expect(hex(decompressChunk([compressedFlag, ...unhex(z['compressed'] as String)], unhex(z['input'] as String).length)),
+        z['input']);
   });
 
   test('transfer ids', () async {

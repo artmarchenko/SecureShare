@@ -341,8 +341,22 @@ def _compress(data: bytes) -> bytes:
     return (bytes([_COMPRESS_FLAG]) + c) if len(c) < len(data) - 64 else (bytes([_RAW_FLAG]) + data)
 
 
-def _decompress(data: bytes) -> bytes:
-    return zlib.decompress(data[1:]) if data[0] == _COMPRESS_FLAG else data[1:]
+def _decompress(data: bytes, limit: int) -> bytes:
+    """Undo _compress, refusing anything longer than `limit` bytes.
+
+    The limit is the length the chunk must have, so a peer cannot send a few
+    compressed kilobytes that inflate to gigabytes (a decompression bomb):
+    zlib stops after limit + 1 bytes and the chunk is rejected.
+    """
+    if data[0] != _COMPRESS_FLAG:
+        if len(data) - 1 > limit:
+            raise ValueError("chunk longer than expected")
+        return data[1:]
+    inflater = zlib.decompressobj()
+    out = inflater.decompress(data[1:], limit + 1)
+    if len(out) > limit or not inflater.eof:
+        raise ValueError("chunk inflates beyond its size or is truncated")
+    return out
 
 
 def _sha256_file(path: Path) -> str:
@@ -1235,11 +1249,16 @@ class VPSRelayReceiver(_RelayPeer):
         if len(raw) < 5:
             return
         seq = struct.unpack_from("!I", raw, 1)[0]
-        if seq not in rx.received:
+        # A chunk outside the announced file would be written past its end
+        # (seek to seq * chunk_size), so it is ignored, like a wrong length.
+        expected = rx.expected_chunk_len(seq)
+        if expected and seq not in rx.received:
             try:
                 # the chunk number is authenticated: a moved/reordered frame fails here
-                chunk = _decompress(self._crypto.decrypt(raw[5:], b"D" + raw[1:5]))
+                chunk = _decompress(self._crypto.decrypt(raw[5:], b"D" + raw[1:5]), expected)
             except Exception:
+                chunk = None
+            if chunk is not None and len(chunk) != expected:
                 chunk = None
             # A full write queue drops the chunk; it is re-requested later
             if chunk is not None and rx.writer.put(seq, chunk):
@@ -1288,6 +1307,14 @@ class _Incoming:
     writer:            Optional["_DiskWriter"] = None
     t0:                float          = field(default_factory=time.monotonic)
     last_progress:     float          = field(default_factory=time.monotonic)
+
+    def expected_chunk_len(self, seq: int) -> int:
+        """Length chunk `seq` of the announced file has; 0 if there is no such chunk."""
+        if not 0 <= seq < self.total_chunks:
+            return 0
+        if seq == self.total_chunks - 1:
+            return self.file_size - seq * self.chunk_size
+        return self.chunk_size
 
     def resumed_bytes(self) -> int:
         """Bytes already on disk according to the resume manifest."""
