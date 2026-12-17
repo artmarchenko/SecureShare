@@ -233,6 +233,8 @@
 
   "updater_blocked_archive": "Auto-update unavailable: the app is running from an archive or a temporary folder.\n\nExtract SecureShare.zip to a separate folder and run it from there.",
   "updater_downloading_checksums": "Downloading checksums...",
+  "updater_err_no_checksums": "This release has no signed checksums, so it cannot be installed automatically. Please download it manually.",
+  "updater_err_checksums_download": "Could not download the signed checksums (network error). Please try again later.",
   "updater_sha_expected": "SHA-256 expected: {sha}...",
   "updater_sha_missing": "SHA256SUMS.txt does not contain an entry for this file",
   "updater_downloading": "Downloading update...",

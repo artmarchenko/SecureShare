@@ -233,6 +233,8 @@
 
   "updater_blocked_archive": "Auto-Update nicht verfügbar: Die App läuft aus einem Archiv oder temporären Ordner.\n\nEntpacke SecureShare.zip in einen separaten Ordner und starte von dort.",
   "updater_downloading_checksums": "Lade Prüfsummen herunter...",
+  "updater_err_no_checksums": "Diese Version hat keine signierten Prüfsummen und kann daher nicht automatisch installiert werden. Bitte laden Sie sie manuell herunter.",
+  "updater_err_checksums_download": "Die signierten Prüfsummen konnten nicht heruntergeladen werden (Netzwerkfehler). Bitte versuchen Sie es später erneut.",
   "updater_sha_expected": "SHA-256 erwartet: {sha}...",
   "updater_sha_missing": "SHA256SUMS.txt enthält keinen Eintrag für diese Datei",
   "updater_downloading": "Lade Update herunter...",
