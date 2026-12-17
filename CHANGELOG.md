@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.0.2 — 2026-12-17
+
+### Fixed
+- After an automatic update from 4.0.0 or 4.0.1 the new version crashed on its first start ("cannot import name '_oid_names'"); started by hand, it worked. The old version started the new one with its own environment, and the new one then used the old version's unpacked libraries. The updater now starts the new version with a clean environment, and a version started the old way notices it and restarts itself, so updating from 4.0.0 or 4.0.1 to 4.0.2 starts cleanly.
+- When the update's signed checksums could not be downloaded (e.g. a network error), the app said the release had no signed checksums. It now says it could not download them, in the app's language, and the log records why.
+
 ## 4.0.1 — 2026-12-15
 
 ### Security
