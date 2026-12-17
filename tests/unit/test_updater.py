@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app import updater
+from app.i18n import t
 from app.updater import (
     ReleaseInfo,
     _extract_tar,
@@ -298,7 +299,16 @@ def test_download_with_non_executable_payload_is_rejected(cdn, windows):
 def test_download_without_checksums_is_rejected(cdn, windows):
     arc = make_zip({"SecureShare.exe": fake_pe()})
     binary, err = download_and_verify(_release(cdn, arc, "SecureShare-v9.9.9.zip", None))
-    assert binary is None and "no signed checksums" in err
+    assert binary is None and err == t("updater_err_no_checksums")
+
+
+def test_checksums_that_fail_to_download_are_a_network_error(cdn, windows):
+    # the release has them, the download fails: say so, don't claim they are missing
+    arc = make_zip({"SecureShare.exe": fake_pe()})
+    release = _release(cdn, arc, "SecureShare-v9.9.9.zip", _sums(arc))
+    del cdn.files["/SHA256SUMS.txt"]  # served as 404
+    binary, err = download_and_verify(release)
+    assert binary is None and err == t("updater_err_checksums_download")
 
 
 def test_download_not_listed_in_checksums_is_rejected(cdn, windows):
@@ -311,7 +321,7 @@ def test_download_not_listed_in_checksums_is_rejected(cdn, windows):
 def test_unsigned_checksums_are_rejected(cdn, windows):
     arc = make_zip({"SecureShare.exe": fake_pe()})
     binary, err = download_and_verify(_release(cdn, arc, "SecureShare-v9.9.9.zip", _sums(arc), signature=None))
-    assert binary is None and "no signed checksums" in err
+    assert binary is None and err == t("updater_err_no_checksums")
 
 
 def test_checksums_signed_by_unknown_key_are_rejected(cdn, windows):

@@ -45,6 +45,12 @@ logging.basicConfig(
 log = logging.getLogger("secureshare")
 log.info("Log file: %s", _LOG_FILE)
 
+# ── Started by an older updater on its own unpacked libraries? ────
+# Must run before importing anything compiled (cryptography, tkinter).
+from app.config import APP_VERSION
+from app.frozen_env import relaunch_if_foreign_bundle
+relaunch_if_foreign_bundle(APP_VERSION)
+
 SELF_TEST = "--self-test" in sys.argv
 
 # ── Crash reporting (install early, before any imports that could fail) ──

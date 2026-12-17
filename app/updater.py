@@ -55,6 +55,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .config import APP_VERSION
+from .frozen_env import clean_env
 from .i18n import t
 
 log = logging.getLogger(__name__)
@@ -376,7 +377,7 @@ def _fetch_bytes(url: str) -> Optional[bytes]:
         with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
             return resp.read()
     except Exception as exc:
-        log.debug("Failed to fetch %s: %s", url, exc)
+        log.warning("Failed to fetch %s: %s", url, exc)
         return None
 
 
@@ -647,11 +648,12 @@ def _download_into(
     try:
         # ── 2. Signed checksums (required) ────────────────────────
         _status(t("updater_downloading_checksums"))
+        if not release.checksums_url or not release.signature_url:
+            return None, t("updater_err_no_checksums")
         sums = _fetch_bytes(release.checksums_url)
         signature = _fetch_bytes(release.signature_url)
         if not sums or not signature:
-            return None, ("This release has no signed checksums, so it cannot be "
-                          "installed automatically. Please download it manually.")
+            return None, t("updater_err_checksums_download")
         if not verify_checksums_signature(sums, signature.decode("ascii", errors="replace")):
             return None, ("The release signature is invalid — the update may have been "
                           "tampered with and was not installed.")
@@ -768,7 +770,7 @@ def install_and_restart(
       - Calls os._exit(0) to terminate the current process.
 
     On Linux:
-      - Directly replaces the binary and restarts via os.execv.
+      - Directly replaces the binary and restarts via os.execve (clean environment).
 
     Returns (success, error_message).
     On success, the process exits — this function does NOT return.
@@ -839,8 +841,11 @@ def _install_windows(
         status_cb(t("updater_launching_new"))
         log.info("[Updater] Launching new version: %s", current_exe)
 
+        # clean_env(): otherwise the new exe takes this process's unpacked
+        # libraries (same exe path) and fails to start; see frozen_env.py
         subprocess.Popen(
             [str(current_exe)],
+            env=clean_env(),
             creationflags=subprocess.DETACHED_PROCESS
             | subprocess.CREATE_NEW_PROCESS_GROUP,
             close_fds=True,
@@ -872,7 +877,7 @@ def _install_linux(
     current_exe: Path,
     status_cb: Callable[[str], None],
 ) -> tuple[bool, str]:
-    """Linux: replace binary and restart via os.execv."""
+    """Linux: replace binary and restart via os.execve."""
     backup_path = current_exe.with_suffix(".bak")
 
     try:
@@ -890,7 +895,7 @@ def _install_linux(
         log.info("Restarting with new binary: %s", current_exe)
 
         # Replace current process with the new binary
-        os.execv(str(current_exe), sys.argv)
+        os.execve(str(current_exe), sys.argv, clean_env())
 
         # Never reached
         return True, ""

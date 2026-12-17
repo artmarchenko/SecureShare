@@ -173,6 +173,19 @@ jobs:
           }
           Write-Host "Self-test OK"
 
+      # The previous release's updater starts the new exe at the same path
+      # with its own environment; 4.0.0 → 4.0.1 crashed on start that way.
+      - name: Started by the previous release's updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo "${{ github.repository }}" --pattern "SecureShare-v*.exe" --dir prev
+          $old = (Get-ChildItem prev\SecureShare-v*.exe | Select-Object -First 1).FullName
+          Write-Host "previous release: $old"
+          python scripts/update_relaunch_test.py --old $old --new dist\SecureShare.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Package with version
         run: |
           $tag = "${{ github.ref_name }}"

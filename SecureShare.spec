@@ -10,6 +10,15 @@ tmp_ret = collect_all('certifi')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
+# The version the bundled libraries belong to; app/frozen_env.py checks it at
+# start-up, to catch an old updater starting this exe on its own _MEI folder.
+import os as _os, re as _re
+_ver = _re.search(r'APP_VERSION\s*=\s*"([^"]+)"', open('app/config.py', encoding='utf-8').read()).group(1)
+_os.makedirs('build', exist_ok=True)
+with open('build/bundle_version.txt', 'w', encoding='utf-8') as _f:
+    _f.write(_ver)
+datas.append(('build/bundle_version.txt', '.'))
+
 a = Analysis(
     ['main.py'],
     pathex=[],
